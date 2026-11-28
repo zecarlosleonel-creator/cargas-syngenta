@@ -72,6 +72,11 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px s
 .lista { display: grid; gap: 14px; }
 .cartao { border: 1px solid var(--linha); border-left: 6px solid var(--verde); padding: 14px; display: grid; gap: 12px; min-width: 0; }
 .cartao.ja { border-left-color: #BFC9BD; background: #FAFAFA; }
+.cartao.desmarcada { border-left-color: #BFC9BD; background: #FAFAFA; }
+.cartao.desmarcada .campos, .cartao.desmarcada .avisos { opacity: .45; }
+.marca { display: inline-flex; align-items: center; gap: 8px; font-weight: 700; color: var(--verde); cursor: pointer; font-size: 14px; }
+.marca input { width: 20px; height: 20px; accent-color: var(--verde); cursor: pointer; margin: 0; }
+.cartao.desmarcada .marca { color: var(--mudo); }
 .cartao.feito { border-left-color: var(--verde-claro); }
 .cartao .topo { display: flex; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; align-items: baseline; }
 .cartao .rota { font-weight: 700; font-size: 17px; color: var(--cinza); font-variant-numeric: tabular-nums; }
@@ -168,6 +173,8 @@ table.pend td { padding: 7px 10px; border-bottom: 1px solid var(--linha); white-
         <div id="cargas" class="lista"></div>
         <div class="acoes" id="acoes-cargas" hidden>
           <button class="btn" id="btn-lancar">Lançar na planilha</button>
+          <button class="btn sec" id="btn-marcar-todas">Marcar todas</button>
+          <button class="btn sec" id="btn-desmarcar-todas">Desmarcar todas</button>
           <button class="btn sec" id="btn-limpar-cargas">Limpar</button>
         </div>
       </div>
@@ -785,7 +792,7 @@ function adicionarCargas(lido, origemTxt) {
     atualizarCargaExistente(n); ST.cargas.push(n);
   }
   renderCargas();
-  toast(`${novas.length} carga${novas.length > 1 ? "s" : ""} lida${novas.length > 1 ? "s" : ""} ${origemTxt}. Confira os campos e lance.`);
+  toast(`${novas.length} carga${novas.length > 1 ? "s" : ""} lida${novas.length > 1 ? "s" : ""} ${origemTxt}. Desmarque as que não devem entrar (canceladas) e lance.`, 6000);
 }
 function atualizarCargaExistente(c) { const l = linhaPorRota(c.rota); c.existe = l ? l.r : 0; if (c.existe && !c.feito) c.incluir = false; }
 
@@ -939,10 +946,12 @@ function campo(rot, id, val, tipo = "text", extra = "") {
 function renderCargas() {
   const el = $("cargas");
   el.innerHTML = ST.cargas.map((c, i) => {
-    const classe = c.feito ? "cartao feito" : c.existe ? "cartao ja" : "cartao";
+    const nova = !c.feito && !c.existe;
+    const classe = c.feito ? "cartao feito" : c.existe ? "cartao ja" : c.incluir ? "cartao" : "cartao desmarcada";
     const tag = c.feito ? `<span class="tag ok">Lançada na linha ${c.feito}</span>` : c.existe ? `<span class="tag">Já está na planilha (linha ${c.existe})</span>` : ST.ws ? `<span class="tag ok">Nova</span>` : `<span class="tag at">Abra a planilha para lançar</span>`;
     const bloq = c.feito || c.existe ? " disabled" : "";
-    return `<div class="${classe}"><div class="topo"><span class="rota">${esc(c.rota)}</span>${tag}</div>
+    const marca = nova ? `<label class="marca"><input type="checkbox" id="c${i}-incluir" data-incluir="${i}"${c.incluir ? " checked" : ""}> Inserir na planilha</label>` : "";
+    return `<div class="${classe}" id="cartao-c${i}"><div class="topo"><span class="rota">${esc(c.rota)}</span><span class="acoes">${tag}${marca}</span></div>
       <div class="campos" data-i="${i}">
         ${campo("Data carregamento", `c${i}-data`, c.data, "date")}
         ${campo("Operação", `c${i}-operacao`, c.operacao)}
@@ -954,11 +963,16 @@ function renderCargas() {
         ${campo("Frete SAMID (R$)", `c${i}-frete`, c.frete != null ? fmtBR(c.frete) : "")}
         ${campo("Resp. contratação", `c${i}-resp`, c.resp).replace("<input", '<input list="dl-resp"')}
       </div>${!c.feito && !c.existe && ((c.avisos || []).length || c.frete == null) ? `<ul class="avisos">${(c.avisos || []).map((a) => `<li>${esc(a)}</li>`).join("")}${c.frete == null ? "<li>O e-mail não trouxe o valor do frete. Preencha se souber.</li>" : ""}</ul>` : ""}</div>`.replace(/<input /g, `<input${bloq} `);
-  }).join("") + `<datalist id="dl-locais">${opcoesLocais()}</datalist><datalist id="dl-resp"><option value="TIAGO"><option value="LUIS EDUARDO"><option value="LEANDRO"><option value="SAMUEL"><option value="SAMID"></datalist>`;
-  const novas = ST.cargas.filter((c) => !c.feito && !c.existe).length;
+  }).join("").replace(/<input disabled type="checkbox"/g, '<input type="checkbox"') + `<datalist id="dl-locais">${opcoesLocais()}</datalist><datalist id="dl-resp"><option value="TIAGO"><option value="LUIS EDUARDO"><option value="LEANDRO"><option value="SAMUEL"><option value="SAMID"></datalist>`;
   $("acoes-cargas").hidden = !ST.cargas.length;
+  atualizarBotaoLancar();
+}
+function atualizarBotaoLancar() {
+  const pend = ST.cargas.filter((c) => !c.feito && !c.existe);
+  const novas = pend.filter((c) => c.incluir).length;
   $("btn-lancar").disabled = !novas || !ST.ws;
-  $("btn-lancar").textContent = novas ? `Lançar ${novas} carga${novas > 1 ? "s" : ""} na planilha` : "Lançar na planilha";
+  $("btn-lancar").textContent = novas ? `Lançar ${novas} carga${novas > 1 ? "s" : ""} na planilha` : "Nenhuma carga marcada";
+  $("btn-marcar-todas").hidden = $("btn-desmarcar-todas").hidden = pend.length < 2;
 }
 function lerCamposCarga(i) {
   const c = ST.cargas[i], g = (k) => { const e = $(`c${i}-${k}`); return e ? e.value.trim() : ""; };
@@ -1082,11 +1096,11 @@ document.addEventListener("paste", (e) => { const a = document.activeElement; if
 $("btn-lancar").addEventListener("click", () => {
   if (!ST.ws) return;
   ST.cargas.forEach((c, i) => { if (!c.feito && !c.existe) lerCamposCarga(i); });
-  const faltam = ST.cargas.filter((c) => !c.feito && !c.existe && !c.data);
+  const faltam = ST.cargas.filter((c) => !c.feito && !c.existe && c.incluir && !c.data);
   if (faltam.length) { toast(`Falta a data de carregamento em ${faltam.map((c) => c.rota).join(", ")}.`); return; }
   let n = 0;
   for (const c of ST.cargas) {
-    if (c.feito || c.existe) continue;
+    if (c.feito || c.existe || !c.incluir) continue;
     if (linhaPorRota(c.rota)) { c.existe = linhaPorRota(c.rota).r; continue; }
     const r = novaLinhaPlanilha(c); lerLinhas(); c.feito = r; n++;
     registrar(`Linha ${r}: carga ${c.rota} lançada (${isoToBR(c.data)}, ${c.origem} → ${c.destino}).`, c.rota);
@@ -1096,6 +1110,19 @@ $("btn-lancar").addEventListener("click", () => {
   if (n) toast(`${n} carga${n > 1 ? "s" : ""} lançada${n > 1 ? "s" : ""}. Lembre de baixar a planilha na etapa 3.`);
 });
 $("btn-limpar-cargas").addEventListener("click", () => { ST.cargas = []; renderCargas(); });
+$("cargas").addEventListener("change", (e) => {
+  const cb = e.target.closest("[data-incluir]"); if (!cb) return;
+  const c = ST.cargas[+cb.dataset.incluir]; if (!c) return;
+  c.incluir = cb.checked;
+  $(`cartao-c${cb.dataset.incluir}`).classList.toggle("desmarcada", !c.incluir);
+  atualizarBotaoLancar();
+});
+function marcarTodas(v) {
+  ST.cargas.forEach((c, i) => { if (!c.feito && !c.existe) { lerCamposCarga(i); c.incluir = v; } });
+  renderCargas();
+}
+$("btn-marcar-todas").addEventListener("click", () => marcarTodas(true));
+$("btn-desmarcar-todas").addEventListener("click", () => marcarTodas(false));
 
 $("ocs").addEventListener("change", (e) => {
   const card = e.target.closest("[data-oc]"); if (!card) return;
