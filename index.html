@@ -203,12 +203,17 @@ table.pend td { padding: 7px 10px; border-bottom: 1px solid var(--linha); white-
   </section>
 
   <!-- 4. Painel -->
-  <section class="etapa">
+  <section class="etapa" id="etapa-painel">
     <header><span class="n">4</span><h2>Painel para o WhatsApp</h2><span class="dica">imagem em paisagem com as cargas do período</span></header>
     <div class="corpo">
       <div class="filtros">
         <label for="f-de">De<input type="date" id="f-de"></label>
         <label for="f-ate">Até<input type="date" id="f-ate"></label>
+        <div class="acoes" id="periodos">
+          <button class="btn sec peq" data-periodo="ultima">Última data</button>
+          <button class="btn sec peq" data-periodo="hoje">Hoje</button>
+          <button class="btn sec peq" data-periodo="semana">Esta semana</button>
+        </div>
         <div class="acoes">
           <button class="btn" id="btn-png">Baixar imagem</button>
           <button class="btn sec" id="btn-copiar">Copiar imagem</button>
@@ -928,7 +933,8 @@ function renderStatus() {
   el.innerHTML = `<div class="kpi"><span class="l">Arquivo</span><span class="v" style="font-size:15px">${esc(ST.nome)}</span></div>
     <div class="kpi"><span class="l">Cargas</span><span class="v">${ST.linhas.length}</span></div>
     <div class="kpi"><span class="l">Última carga</span><span class="v" style="font-size:15px">${ult ? esc(ult.rota) + " · " + esc(isoToBR(ult.data)) : "-"}</span></div>
-    <div class="kpi"><span class="l">Sem motorista</span><span class="v">${ST.linhas.filter(semMotorista).length}</span></div>`;
+    <div class="kpi"><span class="l">Sem motorista</span><span class="v">${ST.linhas.filter(semMotorista).length}</span></div>
+    <button class="btn" id="btn-ir-painel" style="margin-left:auto;align-self:center">Gerar painel</button>`;
   $("zona-planilha").querySelector("strong").textContent = "Trocar a planilha";
 }
 function renderPendentes() {
@@ -1163,6 +1169,28 @@ $("btn-salvar").addEventListener("click", async () => {
 });
 $("f-de").addEventListener("change", () => { if (!$("f-ate").value || $("f-ate").value < $("f-de").value) $("f-ate").value = $("f-de").value; renderPainel(); });
 $("f-ate").addEventListener("change", renderPainel);
+function hojeISO() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; }
+function definirPeriodo(tipo) {
+  const ds = ST.linhas.map((l) => l.data).filter(Boolean).sort();
+  let de, ate;
+  if (tipo === "hoje") de = ate = hojeISO();
+  else if (tipo === "semana") {
+    const d = new Date(); const dow = (d.getDay() + 6) % 7; // segunda = 0
+    const seg = new Date(d.getFullYear(), d.getMonth(), d.getDate() - dow), dom = new Date(seg.getFullYear(), seg.getMonth(), seg.getDate() + 6);
+    const iso = (x) => `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`;
+    de = iso(seg); ate = iso(dom);
+  } else { de = ate = ds[ds.length - 1] || hojeISO(); }
+  $("f-de").value = de; $("f-ate").value = ate; renderPainel();
+}
+$("periodos").addEventListener("click", (e) => { const b = e.target.closest("[data-periodo]"); if (b) definirPeriodo(b.dataset.periodo); });
+$("planilha-status").addEventListener("click", (e) => {
+  if (!e.target.closest("#btn-ir-painel")) return;
+  if (!$("f-de").value) padraoDatasPainel(true);
+  renderPainel();
+  $("etapa-painel").scrollIntoView({ behavior: "smooth", block: "start" });
+  const n = linhasPainel().length;
+  toast(n ? `Painel com ${n} carga${n > 1 ? "s" : ""}. Ajuste o período se precisar e baixe ou copie a imagem.` : "Nenhuma carga no período. Escolha outro período no painel.", 6000);
+});
 window.addEventListener("resize", renderPainel);
 $("btn-png").addEventListener("click", async () => {
   if (!linhasPainel().length) { toast("Não há cargas no período escolhido."); return; }
