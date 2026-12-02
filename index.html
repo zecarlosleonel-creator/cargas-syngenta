@@ -686,7 +686,12 @@ const ehFuro = (l) => norm(l.motorista) === "furo";
 const semMotorista = (l) => !l.motorista;
 function linhaPorRota(rota) { return ST.linhas.find((l) => l.rota === rota); }
 function ultimaLinha() { return ST.linhas.reduce((a, l) => Math.max(a, l.r), ST.cab); }
-function linhaModelo() { const ok = ST.linhas.filter((l) => !ehFuro(l)); return (ok.length ? ok[ok.length - 1] : ST.linhas[ST.linhas.length - 1] || { r: ST.cab + 1 }).r; }
+/* linha de referência de formatação: a última com motorista de verdade (tem CPF), sem marcações como FURO ou FALTA VEÍCULO */
+function linhaModelo() {
+  const comCPF = ST.linhas.filter((l) => l.cpf && !ehFuro(l));
+  const ok = comCPF.length ? comCPF : ST.linhas.filter((l) => !ehFuro(l));
+  return (ok.length ? ok[ok.length - 1] : ST.linhas[ST.linhas.length - 1] || { r: ST.cab + 1 }).r;
+}
 const clone = (o) => (o ? JSON.parse(JSON.stringify(o)) : {});
 const VERMELHO = { type: "pattern", pattern: "solid", fgColor: { argb: "FFFF0000" } };
 
@@ -745,7 +750,7 @@ function preencherMotorista(rowNum, d) {
   row.getCell(C.tel).value = d.tel || null;
   if (d.veiculo) row.getCell(C.veiculo).value = d.veiculo;
   if (d.resp) row.getCell(C.resp).value = d.resp;
-  if (eraFuro) estiloModeloFaixaMotorista(rowNum);
+  estiloModeloFaixaMotorista(rowNum); // tira cores de marcação (FURO, FALTA VEÍCULO)
 }
 function marcarFuro(rowNum) {
   const row = ST.ws.getRow(rowNum), C = ST.col;
@@ -831,6 +836,7 @@ async function linhasDoPDF(doc) {
   }
   return out;
 }
+function cpfPadrao(s) { const d = String(s || "").replace(/\D/g, ""); return d.length === 11 ? `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}` : clean(s); }
 function pesoBate(a, b) { return a && b && Math.abs(a - b) / b < 0.005; }
 function montarOC(o) {
   const oc = o.oc, av = [];
@@ -841,7 +847,7 @@ function montarOC(o) {
   const frota = !!oc.cavalo && ST.linhas.some((l) => /^(samid|frota)$/.test(norm(l.resp)) && l.cavalo.toUpperCase() === oc.cavalo);
   if (!o.editado) {
     o.f = {
-      motorista: clean(oc.motorista).toUpperCase(), cpf: clean(oc.cpf), tel: telHist ? telefonePadrao(telHist.tel).tel : tel.tel, cavalo: oc.cavalo || "",
+      motorista: clean(oc.motorista).toUpperCase(), cpf: cpfPadrao(oc.cpf), tel: telHist ? telefonePadrao(telHist.tel).tel : tel.tel, cavalo: oc.cavalo || "",
       carreta: [oc.carreta1, oc.carreta2].filter(Boolean).join("/"), veiculo: veiculoPadrao(oc.tipo || ""), resp: frota ? "SAMID" : respPadrao(oc.responsavel),
     };
   }
@@ -874,6 +880,7 @@ function montarOC(o) {
   const cri = parseDataBR(oc.criacao), dc = parseDataBR(oc.dataCarreg);
   if (cri && dc && (cri.y !== dc.y || Math.abs(Date.UTC(dc.y, dc.m - 1, dc.d) - Date.UTC(cri.y, cri.m - 1, cri.d)) > 30 * 864e5)) av.push(`Criação da OC em ${oc.criacao} (controle ${oc.controle || "?"}): parece o modelo antigo. Atualize antes de enviar.`);
   else if (/x/i.test(oc.controle || "")) av.push(`Nº de controle incompleto na OC: ${oc.controle}.`);
+  else if (dc && /^(\d{4})/.test(oc.controle || "") && +oc.controle.slice(0, 4) !== dc.y) av.push(`Nº de controle da OC (${oc.controle}) é de outro ano: parece copiado do modelo antigo.`);
   if (oc.produtos.some((p) => /sementes/i.test(p.produto))) av.push('Produto deve ser "SEMENTE DE MILHO", no singular.');
   if (!tel.ok) av.push(tel.aviso + (oc.telefone ? ` (na OC: ${oc.telefone})` : "") + (telHist ? ` Usei o telefone já cadastrado para esse CPF na linha ${telHist.r}.` : ""));
   if (frota) av.push(`Cavalo ${oc.cavalo} é da frota: Resp. contratação ficou como SAMID.`);
@@ -1141,7 +1148,7 @@ $("ocs").addEventListener("click", (e) => {
   if (rm) { ST.ocs = ST.ocs.filter((x) => x.id !== rm.dataset.remover); renderOCs(); return; }
   if (!ap) return;
   const o = ST.ocs.find((x) => x.id === ap.dataset.aplicar); if (!o) return;
-  lerCamposOC(o);
+  ST.ocs.forEach((x) => { if (!x.feito && $(`o${x.id}-motorista`)) lerCamposOC(x); });
   const alvo = +$(`o${o.id}-alvo`).value || 0;
   const l = ST.linhas.find((x) => x.r === alvo);
   if (!l) { toast("Escolha a carga da planilha antes de preencher."); return; }
@@ -1155,6 +1162,7 @@ $("pendentes").addEventListener("click", (e) => {
   const b = e.target.closest("[data-furo]"); if (!b) return;
   if (!b.dataset.confirmar) { b.dataset.confirmar = "1"; b.textContent = "Confirmar furo"; setTimeout(() => { if (b.isConnected) { delete b.dataset.confirmar; b.textContent = "Marcar furo"; } }, 5000); return; }
   const r = +b.dataset.furo, l = ST.linhas.find((x) => x.r === r); if (!l) return;
+  ST.ocs.forEach((x) => { if (!x.feito && $(`o${x.id}-motorista`)) lerCamposOC(x); });
   marcarFuro(r); lerLinhas(); registrar(`Linha ${r}: carga ${l.rota} marcada como FURO (frete zerado).`, l.rota);
   ST.ocs.forEach((x) => { if (!x.feito) montarOC(x); });
   renderTudo(); toast(`Carga ${l.rota} marcada como furo.`);
